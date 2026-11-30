@@ -14,6 +14,7 @@ Tasks covered:
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ import matplotlib
 import numpy as np
 import pandas as pd
 import seaborn as sns
+import shap
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import RidgeCV
@@ -443,8 +445,15 @@ def evaluate_model(
 
 
 # ---------------------------------------------------------------------------
-# Task 6: Visual Metrics & Balance Verification
+# Task 6: Visual Metrics, Balance Verification & SHAP Explainable AI
 # ---------------------------------------------------------------------------
+def _save_single_figure(fig: plt.Figure, output_path: Path) -> None:
+    """Apply tight layout, save figure to disk, and close to free memory."""
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
 def generate_visual_reports(
     splits: DatasetSplits,
     ridge_metrics: dict[str, float],
@@ -454,22 +463,35 @@ def generate_visual_reports(
     lgbm_pipeline: Pipeline,
     reports_dir: Path = REPORTS_DIR,
 ) -> None:
-    """Generate visual charts for data balance, model comparison, and feature importance."""
+    """Generate individual visual charts for data balance, model comparison, and importance."""
     reports_dir.mkdir(parents=True, exist_ok=True)
+    # Remove legacy combined chart files if present
+    for legacy in (
+        "01_data_balance_check.png",
+        "02_model_comparison.png",
+        "03_lgbm_feature_importance.png",
+    ):
+        (reports_dir / legacy).unlink(missing_ok=True)
+
     sns.set_theme(style="whitegrid", palette="deep")
 
-    # 1. Data Balance & Target Distribution Chart
-    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
-    sns.histplot(splits.y_train_raw / 1e6, bins=50, ax=axes[0], color="#d95f02")
-    axes[0].set_title("Raw Target Distribution (Skewed)")
-    axes[0].set_xlabel("Market Value (€ Millions)")
-    axes[0].set_ylabel("Player Count")
+    # 1. Raw Target Distribution (Skewed)
+    fig, ax = plt.subplots(figsize=(8, 5))
+    sns.histplot(splits.y_train_raw / 1e6, bins=50, ax=ax, color="#d95f02")
+    ax.set_title("Raw Target Distribution (Skewed)", fontsize=13, fontweight="bold")
+    ax.set_xlabel("Market Value (€ Millions)")
+    ax.set_ylabel("Player Count")
+    _save_single_figure(fig, reports_dir / "01_raw_target_distribution.png")
 
-    sns.histplot(splits.y_train_log, bins=40, kde=True, ax=axes[1], color="#1b9e77")
-    axes[1].set_title("Log1p Transformed Target (Balanced Scale)")
-    axes[1].set_xlabel("log1p(value_eur)")
-    axes[1].set_ylabel("Player Count")
+    # 2. Log1p Transformed Target Distribution
+    fig, ax = plt.subplots(figsize=(8, 5))
+    sns.histplot(splits.y_train_log, bins=40, kde=True, ax=ax, color="#1b9e77")
+    ax.set_title("Log1p Transformed Target Distribution (Balanced Scale)", fontsize=13, fontweight="bold")
+    ax.set_xlabel("log1p(value_eur)")
+    ax.set_ylabel("Player Count")
+    _save_single_figure(fig, reports_dir / "02_log_target_distribution.png")
 
+    # 3. Stratified Split Balance Across Price Tiers
     tier_df = pd.DataFrame(
         {
             "Price Tier (Decile)": np.concatenate(
@@ -483,31 +505,29 @@ def generate_visual_reports(
         }
     )
     tier_props = (
-        tier_df.groupby(["Split", "Price Tier (Decile)"]).size().groupby(level=0).apply(lambda s: s / s.sum() * 100)
+        tier_df.groupby(["Split", "Price Tier (Decile)"])
+        .size()
+        .groupby(level=0)
+        .apply(lambda s: s / s.sum() * 100)
     )
     tier_props.index = tier_props.index.droplevel(0)
     tier_props_df = tier_props.reset_index(name="Percentage (%)")
+
+    fig, ax = plt.subplots(figsize=(9, 5))
     sns.barplot(
         data=tier_props_df,
         x="Price Tier (Decile)",
         y="Percentage (%)",
         hue="Split",
-        ax=axes[2],
+        ax=ax,
     )
-    axes[2].set_title("Stratified Split Balance Across Price Tiers")
-    axes[2].set_ylim(0, 15)
-    axes[2].axhline(10, color="gray", linestyle="--", linewidth=1, label="Ideal 10%")
-    axes[2].legend(loc="upper right", fontsize=8)
+    ax.set_title("Stratified Split Balance Across 10 Price Tiers", fontsize=13, fontweight="bold")
+    ax.set_ylim(0, 15)
+    ax.axhline(10, color="gray", linestyle="--", linewidth=1, label="Ideal 10%")
+    ax.legend(loc="upper right", fontsize=9)
+    _save_single_figure(fig, reports_dir / "03_stratified_split_balance.png")
 
-    fig.suptitle("FIFA 22 Dataset Balance & Target Normalization Verification", fontsize=14, fontweight="bold")
-    fig.tight_layout()
-    fig.savefig(reports_dir / "01_data_balance_check.png", dpi=150)
-    plt.close(fig)
-
-    # 2. Model Comparison Dashboard (Ridge vs. LightGBM)
-    fig, axes = plt.subplots(2, 2, figsize=(15, 11))
-
-    # 2a. Euro Error Comparison (MAE & RMSE)
+    # 4. Euro Error Comparison (MAE & RMSE)
     err_df = pd.DataFrame(
         {
             "Model": ["Ridge (Baseline)", "Ridge (Baseline)", "LightGBM (Successor)", "LightGBM (Successor)"],
@@ -520,13 +540,15 @@ def generate_visual_reports(
             ],
         }
     )
-    sns.barplot(data=err_df, x="Metric", y="Value", hue="Model", ax=axes[0, 0])
-    axes[0, 0].set_title("Prediction Error in Euro (€ Millions — Lower is Better)")
-    axes[0, 0].set_ylabel("Error (€ Millions)")
-    for container in axes[0, 0].containers:
-        axes[0, 0].bar_label(container, fmt="%.2f", padding=3, fontsize=9)
+    fig, ax = plt.subplots(figsize=(8, 5))
+    sns.barplot(data=err_df, x="Metric", y="Value", hue="Model", ax=ax)
+    ax.set_title("Prediction Error in Euro (€ Millions — Lower is Better)", fontsize=13, fontweight="bold")
+    ax.set_ylabel("Error (€ Millions)")
+    for container in ax.containers:
+        ax.bar_label(container, fmt="%.2f", padding=3, fontsize=9)
+    _save_single_figure(fig, reports_dir / "04_model_error_comparison.png")
 
-    # 2b. R² and RMSLE Comparison
+    # 5. R² Comparison (Euro & Log Scale)
     score_df = pd.DataFrame(
         {
             "Model": ["Ridge (Baseline)", "Ridge (Baseline)", "LightGBM (Successor)", "LightGBM (Successor)"],
@@ -539,53 +561,54 @@ def generate_visual_reports(
             ],
         }
     )
-    sns.barplot(data=score_df, x="Metric", y="Score", hue="Model", ax=axes[0, 1])
-    axes[0, 1].set_title("Explained Variance R² (Higher is Better)")
-    axes[0, 1].set_ylim(0, 1.08)
-    for container in axes[0, 1].containers:
-        axes[0, 1].bar_label(container, fmt="%.3f", padding=3, fontsize=9)
+    fig, ax = plt.subplots(figsize=(8, 5))
+    sns.barplot(data=score_df, x="Metric", y="Score", hue="Model", ax=ax)
+    ax.set_title("Explained Variance R² (Higher is Better)", fontsize=13, fontweight="bold")
+    ax.set_ylim(0, 1.1)
+    for container in ax.containers:
+        ax.bar_label(container, fmt="%.3f", padding=3, fontsize=9)
+    _save_single_figure(fig, reports_dir / "05_model_r2_comparison.png")
 
-    # 2c. Actual vs Predicted (Log1p scale)
-    axes[1, 0].scatter(
+    # 6. Actual vs Predicted (Log1p scale)
+    fig, ax = plt.subplots(figsize=(8, 6))
+    ax.scatter(
         splits.y_test_log,
         np.log1p(ridge_preds_eur),
         alpha=0.25,
-        s=12,
+        s=14,
         label=f"Ridge (RMSLE={ridge_metrics['rmsle']:.3f})",
         color="#d95f02",
     )
-    axes[1, 0].scatter(
+    ax.scatter(
         splits.y_test_log,
         np.log1p(lgbm_preds_eur),
         alpha=0.25,
-        s=12,
+        s=14,
         label=f"LightGBM (RMSLE={lgbm_metrics['rmsle']:.3f})",
         color="#1b9e77",
     )
     min_v = float(splits.y_test_log.min())
     max_v = float(splits.y_test_log.max())
-    axes[1, 0].plot([min_v, max_v], [min_v, max_v], "k--", linewidth=1.5, label="Ideal Prediction")
-    axes[1, 0].set_title("Actual vs. Predicted Market Value (log1p scale)")
-    axes[1, 0].set_xlabel("Actual log1p(value_eur)")
-    axes[1, 0].set_ylabel("Predicted log1p(value_eur)")
-    axes[1, 0].legend(loc="upper left", fontsize=9)
+    ax.plot([min_v, max_v], [min_v, max_v], "k--", linewidth=1.5, label="Ideal Prediction")
+    ax.set_title("Actual vs. Predicted Market Value (log1p scale)", fontsize=13, fontweight="bold")
+    ax.set_xlabel("Actual log1p(value_eur)")
+    ax.set_ylabel("Predicted log1p(value_eur)")
+    ax.legend(loc="upper left", fontsize=9)
+    _save_single_figure(fig, reports_dir / "06_actual_vs_predicted.png")
 
-    # 2d. Residual Distribution (Log scale)
+    # 7. Residual Distribution (Log scale)
     ridge_res = splits.y_test_log - np.log1p(ridge_preds_eur)
     lgbm_res = splits.y_test_log - np.log1p(lgbm_preds_eur)
-    sns.kdeplot(ridge_res, ax=axes[1, 1], label="Ridge Residuals", color="#d95f02", fill=True, alpha=0.25)
-    sns.kdeplot(lgbm_res, ax=axes[1, 1], label="LightGBM Residuals", color="#1b9e77", fill=True, alpha=0.25)
-    axes[1, 1].axvline(0, color="black", linestyle="--", linewidth=1)
-    axes[1, 1].set_title("Residual Error Distribution (Tighter Around 0 is Better)")
-    axes[1, 1].set_xlabel("Residual (Actual log1p - Predicted log1p)")
-    axes[1, 1].legend(loc="upper right", fontsize=9)
+    fig, ax = plt.subplots(figsize=(8, 5))
+    sns.kdeplot(ridge_res, ax=ax, label="Ridge Residuals", color="#d95f02", fill=True, alpha=0.25)
+    sns.kdeplot(lgbm_res, ax=ax, label="LightGBM Residuals", color="#1b9e77", fill=True, alpha=0.25)
+    ax.axvline(0, color="black", linestyle="--", linewidth=1)
+    ax.set_title("Residual Error Distribution (Tighter Around 0 is Better)", fontsize=13, fontweight="bold")
+    ax.set_xlabel("Residual (Actual log1p - Predicted log1p)")
+    ax.legend(loc="upper right", fontsize=9)
+    _save_single_figure(fig, reports_dir / "07_residual_distribution.png")
 
-    fig.suptitle("Scientific Benchmark: Ridge Regression (Baseline) vs. LightGBM (Successor)", fontsize=14, fontweight="bold")
-    fig.tight_layout()
-    fig.savefig(reports_dir / "02_model_comparison.png", dpi=150)
-    plt.close(fig)
-
-    # 3. LightGBM Top 15 Feature Importance
+    # 8. LightGBM Top 15 Feature Importance
     preprocessor: ColumnTransformer = lgbm_pipeline.named_steps["preprocessor"]
     regressor: lgb.LGBMRegressor = lgbm_pipeline.named_steps["regressor"]
     feature_names = preprocessor.get_feature_names_out()
@@ -603,11 +626,55 @@ def generate_visual_reports(
     ax.set_title("LightGBM Top 15 Most Influential Features for Market Valuation", fontsize=13, fontweight="bold")
     ax.set_xlabel("Split Importance Count")
     ax.set_ylabel("")
-    fig.tight_layout()
-    fig.savefig(reports_dir / "03_lgbm_feature_importance.png", dpi=150)
-    plt.close(fig)
+    _save_single_figure(fig, reports_dir / "08_lgbm_feature_importance.png")
 
-    print(f"[Task 6] Visual reports saved to '{reports_dir.resolve()}'")
+    print(f"[Task 6a] 8 individual visual charts saved to '{reports_dir.resolve()}'")
+
+
+def generate_shap_explanations(
+    lgbm_pipeline: Pipeline,
+    splits: DatasetSplits,
+    reports_dir: Path = REPORTS_DIR,
+) -> None:
+    """Compute SHAP values on Test set and save individual Explainable AI charts."""
+    print("[Task 6b] Computing SHAP Explainable AI values for LightGBM...")
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    preprocessor: ColumnTransformer = lgbm_pipeline.named_steps["preprocessor"]
+    regressor: lgb.LGBMRegressor = lgbm_pipeline.named_steps["regressor"]
+
+    X_test_proc = preprocessor.transform(splits.X_test)
+    clean_names = [re.sub(r"^(num|cat)__", "", name) for name in preprocessor.get_feature_names_out()]
+    X_test_df = pd.DataFrame(X_test_proc, columns=clean_names)
+
+    explainer = shap.TreeExplainer(regressor)
+    shap_explanation = explainer(X_test_df)
+
+    # 9. SHAP Summary Beeswarm Plot (direction & magnitude of impact)
+    plt.figure(figsize=(10, 7))
+    shap.summary_plot(shap_explanation, X_test_df, max_display=15, show=False)
+    plt.title("SHAP Summary (Beeswarm) — Feature Impact on Market Value", fontsize=13, fontweight="bold")
+    _save_single_figure(plt.gcf(), reports_dir / "09_shap_summary_beeswarm.png")
+
+    # 10. SHAP Global Importance Bar Plot
+    plt.figure(figsize=(10, 6))
+    shap.summary_plot(shap_explanation, X_test_df, plot_type="bar", max_display=15, show=False)
+    plt.title("SHAP Global Feature Importance (Mean |SHAP Value|)", fontsize=13, fontweight="bold")
+    _save_single_figure(plt.gcf(), reports_dir / "10_shap_importance_bar.png")
+
+    # 11. SHAP Waterfall Plot for the highest-valued player in Test set
+    top_player_idx = int(np.argmax(splits.y_test_raw))
+    top_val_m = splits.y_test_raw[top_player_idx] / 1e6
+    plt.figure(figsize=(10, 6))
+    shap.plots.waterfall(shap_explanation[top_player_idx], max_display=12, show=False)
+    plt.title(
+        f"SHAP Local Explanation (Top Test Player, Actual Value: €{top_val_m:.1f}M)",
+        fontsize=12,
+        fontweight="bold",
+    )
+    _save_single_figure(plt.gcf(), reports_dir / "11_shap_waterfall_sample.png")
+
+    print(f"[Task 6b] 3 SHAP XAI charts saved to '{reports_dir.resolve()}'")
 
 
 # ---------------------------------------------------------------------------
@@ -663,6 +730,7 @@ def main() -> None:
         lgbm_preds_eur=lgbm_preds_eur,
         lgbm_pipeline=lgbm_pipeline,
     )
+    generate_shap_explanations(lgbm_pipeline=lgbm_pipeline, splits=splits)
 
     scout = PlayerScout(
         player_pool=clean_df,
