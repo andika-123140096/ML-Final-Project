@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import './App.css'
 
-const API_BASE = 'http://127.0.0.1:8000'
+const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')
+const playerShardCache = new Map()
 
 const POSITION_GROUPS = {
   ALL: null,
@@ -205,7 +206,7 @@ export default function App() {
       if (!sofifaId) return
       setPlayerLoading(true)
 
-      if (apiLive) {
+      if (apiLive && API_BASE) {
         try {
           const res = await fetch(`${API_BASE}/api/players/${sofifaId}`)
           if (res.ok) {
@@ -219,9 +220,17 @@ export default function App() {
       }
 
       try {
-        const res = await fetch(`/players/data/${sofifaId}.json`)
-        if (res.ok) {
-          const full = await res.json()
+        const shardKey = String(Number(sofifaId) % 100).padStart(2, '0')
+        let shard = playerShardCache.get(shardKey)
+        if (!shard) {
+          const res = await fetch(`/players/data/shard_${shardKey}.json`)
+          if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
+            shard = await res.json()
+            playerShardCache.set(shardKey, shard)
+          }
+        }
+        const full = shard?.[String(sofifaId)]
+        if (full) {
           setSelectedPlayer(full)
           setComparedPlayer(full.similar_players?.[0] || null)
           setPlayerLoading(false)
@@ -294,15 +303,17 @@ export default function App() {
       })
       .catch(() => {})
 
-    fetch(`${API_BASE}/api/health`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (active && d?.status === 'ok') {
-          setApiLive(true)
-          setTotalPool(d.total_pool)
-        }
-      })
-      .catch(() => {})
+    if (API_BASE) {
+      fetch(`${API_BASE}/api/health`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (active && d?.status === 'ok') {
+            setApiLive(true)
+            setTotalPool(d.total_pool)
+          }
+        })
+        .catch(() => {})
+    }
 
     return () => {
       active = false

@@ -96,6 +96,7 @@ def main() -> None:
     sim_matrix = cosine_similarity(sel_vecs, scout.normalized_vectors)  # shape: (selected, 17041)
 
     index_records = []
+    shards: dict[str, dict[str, dict]] = {f"{i:02d}": {} for i in range(100)}
 
     for chunk_i, (pos_i, pool_idx) in enumerate(zip(range(len(selected_indices)), selected_indices)):
         row = pool.loc[pool_idx]
@@ -188,13 +189,20 @@ def main() -> None:
                 break
 
         detail = {**base, "similar_players": similar_list}
-        (DATA_DIR / f"{sid}.json").write_text(
-            json.dumps(detail, ensure_ascii=False, separators=(",", ":")),
-            encoding="utf-8",
-        )
+        shard_key = f"{sid % 100:02d}"
+        shards[shard_key][sid_str] = detail
 
         if (chunk_i + 1) % 2000 == 0 or (chunk_i + 1) == len(selected_indices):
             print(f"  {chunk_i + 1:>6}/{len(selected_indices)} players exported")
+
+    # Remove old individual <id>.json files and write 100 sharded JSON files
+    for old_file in DATA_DIR.glob("*.json"):
+        old_file.unlink()
+    for shard_key, shard_map in shards.items():
+        (DATA_DIR / f"shard_{shard_key}.json").write_text(
+            json.dumps(shard_map, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
 
     # Write index (sorted by overall desc)
     index_records.sort(key=lambda r: (-r["overall"], -r["value_eur"]))
