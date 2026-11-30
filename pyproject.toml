@@ -7,7 +7,16 @@ authors = [
     { name = "Andika Dinata", email = "a.introvrt@gmail.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "joblib>=1.6.0",
+    "kagglehub>=1.0.3",
+    "lightgbm>=4.7.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pandas>=3.1.1",
+    "scikit-learn>=1.9.1",
+    "seaborn>=0.13.2",
+]
 
 [project.scripts]
 ml-final-project = "ml_final_project:main"
