@@ -1,10 +1,10 @@
 [project]
 name = "ml-final-project"
 version = "0.1.0"
-description = "Add your description here"
+description = "FIFA 22 Player Market Valuation (Ridge vs. LightGBM) & Style Scouting (Cosine Similarity)"
 readme = "README.md"
 authors = [
-    { name = "Andika Dinata", email = "a.introvrt@gmail.com" }
+    { name = "Andika Dinata", email = "a.introvrt@gmail.com" },
 ]
 requires-python = ">=3.12"
 dependencies = [
@@ -17,10 +17,3 @@ dependencies = [
     "scikit-learn>=1.9.1",
     "seaborn>=0.13.2",
 ]
-
-[project.scripts]
-ml-final-project = "ml_final_project:main"
-
-[build-system]
-requires = ["uv_build>=0.12.17,<0.13.0"]
-build-backend = "uv_build"
