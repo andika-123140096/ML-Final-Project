@@ -10,6 +10,6 @@ wheels/
 .venv
 
 # Datasets
-data/
+/data/
 datasets/
 *.csv
