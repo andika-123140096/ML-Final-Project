@@ -88,7 +88,7 @@ export default function ModelAccuracyPanel({ metrics, similarPlayers }) {
                   <div>
                     <div style={{ fontWeight: 700 }}>{sim.short_name}</div>
                     <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                      {sim.primary_position}, Rating {sim.overall}, {sim.club_name}
+                      {sim.primary_position} · Usia {sim.age} · Rating {sim.overall} · {sim.club_name}
                     </div>
                   </div>
                 </div>

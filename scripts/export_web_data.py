@@ -144,12 +144,21 @@ def main() -> None:
             },
         }
 
-        # Lightweight index entry (no similar players, no detail stats)
-        index_records.append({k: base[k] for k in (
+        # Lightweight index entry (includes compact 6-stat vector for client-side simulation)
+        idx_entry = {k: base[k] for k in (
             "sofifa_id", "short_name", "age", "overall", "potential",
-            "primary_position", "club_name", "nationality_name",
-            "photo", "value_eur", "predicted_lgbm_eur", "upside_pct",
-        )})
+            "primary_position", "preferred_foot", "club_name", "nationality_name",
+            "photo", "value_eur", "predicted_lgbm_eur", "predicted_ridge_eur", "upside_pct",
+        )}
+        idx_entry["s"] = [
+            base["stats"]["pace"],
+            base["stats"]["shooting"],
+            base["stats"]["passing"],
+            base["stats"]["dribbling"],
+            base["stats"]["defending"],
+            base["stats"]["physic"],
+        ]
+        index_records.append(idx_entry)
 
         # Build 8 similar players from cosine sim row
         sims = sim_matrix[pos_i]

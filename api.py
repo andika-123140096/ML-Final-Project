@@ -192,10 +192,29 @@ def predict_custom(payload: dict) -> dict:
     pred_lgbm = float(np.expm1(LGBM.predict(df_in)[0]))
     pred_ridge = float(np.expm1(RIDGE.predict(df_in)[0]))
 
-    # Project 29 similarity features into Scout's standardized space
+    # Project 29 similarity features into Scout's standardized space and combine with profile proximity
     sim_df = pd.DataFrame([row])[SCOUT.similarity_features]
     sim_vec = SCOUT.sim_scaler.transform(SCOUT.sim_imputer.transform(sim_df))[0]
-    similar = find_similar_by_vector(sim_vec, exclude_idx=None, top_n=6)
+    cos_sims = cosine_similarity(sim_vec.reshape(1, -1), SCOUT.normalized_vectors).flatten()
+
+    age_diff = np.abs(POOL["age"].to_numpy(dtype=float) - float(row["age"])) / 3.0
+    ovr_diff = np.abs(POOL["overall"].to_numpy(dtype=float) - float(row["overall"])) / 3.5
+    pot_diff = np.abs(POOL["potential"].to_numpy(dtype=float) - float(row["potential"])) / 4.5
+    pos_penalty = np.where(POOL["primary_position"].to_numpy() == row["primary_position"], 0.0, 0.8)
+    foot_penalty = np.where(POOL["preferred_foot"].to_numpy() == row["preferred_foot"], 0.0, 0.25)
+
+    # Cosine similarity in [0, 1] penalized by profile distance
+    profile_dist = np.sqrt(
+        age_diff**2 * 1.5 + ovr_diff**2 * 1.4 + pot_diff**2 * 0.7 + pos_penalty**2 + foot_penalty**2
+    )
+    combined_scores = np.clip((cos_sims + 1.0) / 2.0, 0.0, 1.0) * np.exp(-profile_dist * 0.18)
+    order = np.argsort(-combined_scores)
+
+    similar = []
+    for cand_idx in order[:6]:
+        item = serialize_player(int(cand_idx))
+        item["style_similarity"] = round(float(np.clip(combined_scores[cand_idx] * 100.0, 15.0, 99.5)), 2)
+        similar.append(item)
 
     return {
         "predicted_lgbm_eur": round(pred_lgbm, 2),
